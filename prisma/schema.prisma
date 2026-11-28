@@ -1,0 +1,514 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum PlatformRole {
+  OWNER
+  ADMIN
+  USER
+}
+
+enum AccountStatus {
+  ACTIVE
+  SUSPENDED
+  BANNED
+}
+
+enum Visibility {
+  EVERYONE
+  CONTACTS
+  NOBODY
+}
+
+enum AuthEvent {
+  LOGIN_SUCCESS
+  LOGIN_FAILED
+  LOGOUT
+  PASSWORD_CHANGED
+  SESSION_REVOKED
+  EMAIL_VERIFIED
+}
+
+enum EmailTokenPurpose {
+  VERIFY_EMAIL
+  RESET_PASSWORD
+}
+
+enum ConversationKind {
+  DIRECT
+  SAVED
+}
+
+enum MessageType {
+  TEXT
+  IMAGE
+  VIDEO
+  DOCUMENT
+  VOICE
+  SYSTEM
+}
+
+enum GroupRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+enum JoinRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ChannelVisibility {
+  PUBLIC
+  PRIVATE
+}
+
+enum ChannelRole {
+  OWNER
+  ADMIN
+  EDITOR
+  SUBSCRIBER
+}
+
+enum PostType {
+  TEXT
+  IMAGE
+  VIDEO
+  POLL
+}
+
+enum ReportTargetType {
+  USER
+  GROUP
+  CHANNEL
+  MESSAGE
+  CHANNEL_POST
+}
+
+enum ReportStatus {
+  OPEN
+  REVIEWED
+  DISMISSED
+}
+
+enum VerificationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model User {
+  id                 String        @id @default(cuid()) @db.VarChar(30)
+  username           String        @unique @db.VarChar(32)
+  displayName        String        @db.VarChar(64)
+  email              String        @unique @db.VarChar(191)
+  passwordHash       String        @db.VarChar(100)
+  bio                String?       @db.VarChar(255)
+  avatarUrl          String?       @db.VarChar(255)
+  platformRole       PlatformRole  @default(USER)
+  status             AccountStatus @default(ACTIVE)
+  emailVerifiedAt    DateTime?
+  mustChangePassword Boolean       @default(false)
+  isVerified         Boolean       @default(false)
+  lastSeenAt         DateTime?
+  // privacy
+  photoVisibility    Visibility    @default(EVERYONE)
+  lastSeenVisibility Visibility    @default(EVERYONE)
+  onlineVisibility   Visibility    @default(EVERYONE)
+  messageVisibility  Visibility    @default(EVERYONE)
+  groupAddVisibility Visibility    @default(EVERYONE)
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+  deletedAt          DateTime?
+
+  sessions       Session[]
+  authEvents     AuthEvent_Log[]
+  emailTokens    EmailToken[]
+  contacts       Contact[]      @relation("ContactOwner")
+  contactOf      Contact[]      @relation("ContactTarget")
+  blocksMade     Block[]        @relation("Blocker")
+  blocksReceived Block[]        @relation("Blocked")
+  reportsMade    Report[]       @relation("Reporter")
+  members        ConversationMember[]
+  groupMembers   GroupMember[]
+  messages       Message[]
+  reactions      MessageReaction[]
+  receipts       MessageReceipt[]
+  notifications  Notification[]
+  verifications  VerificationRequest[] @relation("VerifRequester")
+  reviewedVerifs VerificationRequest[] @relation("VerifReviewer")
+  channelMembers ChannelMember[]
+  channelPosts   ChannelPost[]
+  auditLogs      AdminAuditLog[]      @relation("AuditActor")
+
+  @@index([status])
+  @@index([createdAt])
+  @@index([lastSeenAt])
+}
+
+model Session {
+  id               String    @id @default(cuid()) @db.VarChar(30)
+  userId           String    @db.VarChar(30)
+  refreshTokenHash String    @unique @db.VarChar(64)
+  deviceName       String    @db.VarChar(120)
+  ip               String?   @db.VarChar(64)
+  userAgent        String?   @db.VarChar(255)
+  createdAt        DateTime  @default(now())
+  lastUsedAt       DateTime  @default(now())
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model AuthEvent_Log {
+  id        String    @id @default(cuid()) @db.VarChar(30)
+  userId    String?   @db.VarChar(30)
+  event     AuthEvent
+  ip        String?   @db.VarChar(64)
+  userAgent String?   @db.VarChar(255)
+  createdAt DateTime  @default(now())
+  user      User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@map("auth_events")
+}
+
+model EmailToken {
+  id        String            @id @default(cuid()) @db.VarChar(30)
+  userId    String            @db.VarChar(30)
+  purpose   EmailTokenPurpose
+  tokenHash String            @unique @db.VarChar(64)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime          @default(now())
+  user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose])
+}
+
+model Contact {
+  id        String   @id @default(cuid()) @db.VarChar(30)
+  ownerId   String   @db.VarChar(30)
+  contactId String   @db.VarChar(30)
+  createdAt DateTime @default(now())
+  owner     User     @relation("ContactOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  target    User     @relation("ContactTarget", fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@unique([ownerId, contactId])
+}
+
+model Block {
+  id        String   @id @default(cuid()) @db.VarChar(30)
+  blockerId String   @db.VarChar(30)
+  blockedId String   @db.VarChar(30)
+  createdAt DateTime @default(now())
+  blocker   User     @relation("Blocker", fields: [blockerId], references: [id], onDelete: Cascade)
+  blocked   User     @relation("Blocked", fields: [blockedId], references: [id], onDelete: Cascade)
+
+  @@unique([blockerId, blockedId])
+}
+
+model Report {
+  id         String           @id @default(cuid()) @db.VarChar(30)
+  reporterId String           @db.VarChar(30)
+  targetType ReportTargetType
+  targetId   String           @db.VarChar(30)
+  reason     String           @db.VarChar(500)
+  status     ReportStatus     @default(OPEN)
+  createdAt  DateTime         @default(now())
+  reporter   User             @relation("Reporter", fields: [reporterId], references: [id], onDelete: Cascade)
+
+  @@index([targetType, targetId])
+  @@index([status, createdAt])
+}
+
+model Conversation {
+  id            String           @id @default(cuid()) @db.VarChar(30)
+  kind          ConversationKind @default(DIRECT)
+  createdAt     DateTime         @default(now())
+  lastMessageAt DateTime?
+  members       ConversationMember[]
+  messages      Message[]
+
+  @@index([lastMessageAt])
+}
+
+model ConversationMember {
+  id                String       @id @default(cuid()) @db.VarChar(30)
+  conversationId    String       @db.VarChar(30)
+  userId            String       @db.VarChar(30)
+  archived          Boolean      @default(false)
+  mutedUntil        DateTime?
+  lastReadAt        DateTime?
+  conversation      Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user              User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, userId])
+  @@index([userId, archived])
+}
+
+model Group {
+  id                    String             @id @default(cuid()) @db.VarChar(30)
+  name                  String             @db.VarChar(100)
+  description           String?            @db.VarChar(500)
+  avatarUrl             String?            @db.VarChar(255)
+  inviteCode            String?            @unique @db.VarChar(64)
+  joinApprovalRequired  Boolean            @default(false)
+  membersCanPost        Boolean            @default(true)
+  membersCanEditInfo    Boolean            @default(false)
+  createdById           String             @db.VarChar(30)
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+  deletedAt             DateTime?
+  members               GroupMember[]
+  joinRequests          GroupJoinRequest[]
+  messages              Message[]
+
+  @@index([name])
+}
+
+model GroupMember {
+  id        String    @id @default(cuid()) @db.VarChar(30)
+  groupId   String    @db.VarChar(30)
+  userId    String    @db.VarChar(30)
+  role      GroupRole @default(MEMBER)
+  mutedUntil DateTime?
+  archived  Boolean   @default(false)
+  lastReadAt DateTime?
+  joinedAt  DateTime  @default(now())
+  group     Group     @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, userId])
+  @@index([userId])
+}
+
+model GroupJoinRequest {
+  id        String            @id @default(cuid()) @db.VarChar(30)
+  groupId   String            @db.VarChar(30)
+  userId    String            @db.VarChar(30)
+  status    JoinRequestStatus @default(PENDING)
+  createdAt DateTime          @default(now())
+  group     Group             @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, userId])
+  @@index([groupId, status])
+}
+
+model Channel {
+  id          String            @id @default(cuid()) @db.VarChar(30)
+  name        String            @db.VarChar(100)
+  handle      String            @unique @db.VarChar(32)
+  description String?           @db.VarChar(500)
+  avatarUrl   String?           @db.VarChar(255)
+  visibility  ChannelVisibility @default(PUBLIC)
+  inviteCode  String?           @unique @db.VarChar(64)
+  createdById String            @db.VarChar(30)
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  deletedAt   DateTime?
+  members     ChannelMember[]
+  posts       ChannelPost[]
+
+  @@index([visibility, name])
+}
+
+model ChannelMember {
+  id        String      @id @default(cuid()) @db.VarChar(30)
+  channelId String      @db.VarChar(30)
+  userId    String      @db.VarChar(30)
+  role      ChannelRole @default(SUBSCRIBER)
+  joinedAt  DateTime    @default(now())
+  channel   Channel     @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([channelId, userId])
+  @@index([userId])
+}
+
+model ChannelPost {
+  id           String    @id @default(cuid()) @db.VarChar(30)
+  channelId    String    @db.VarChar(30)
+  authorId     String    @db.VarChar(30)
+  type         PostType  @default(TEXT)
+  body         String?   @db.Text
+  mediaUrl     String?   @db.VarChar(255)
+  mimeType     String?   @db.VarChar(100)
+  isPinned     Boolean   @default(false)
+  forwardedFromId String? @db.VarChar(30)
+  createdAt    DateTime  @default(now())
+  editedAt     DateTime?
+  deletedAt    DateTime?
+  channel      Channel   @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  author       User      @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  pollOptions  PollOption[]
+  reactions    ChannelPostReaction[]
+
+  @@index([channelId, createdAt])
+}
+
+model PollOption {
+  id     String @id @default(cuid()) @db.VarChar(30)
+  postId String @db.VarChar(30)
+  text   String @db.VarChar(200)
+  votes  PollVote[]
+  post   ChannelPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@index([postId])
+}
+
+model PollVote {
+  id       String     @id @default(cuid()) @db.VarChar(30)
+  optionId String     @db.VarChar(30)
+  userId   String     @db.VarChar(30)
+  option   PollOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+
+  @@unique([optionId, userId])
+}
+
+model ChannelPostReaction {
+  id     String      @id @default(cuid()) @db.VarChar(30)
+  postId String      @db.VarChar(30)
+  userId String      @db.VarChar(30)
+  emoji  String      @db.VarChar(16)
+  post   ChannelPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, userId, emoji])
+}
+
+model Message {
+  id               String       @id @default(cuid()) @db.VarChar(30)
+  conversationId   String?      @db.VarChar(30)
+  groupId          String?      @db.VarChar(30)
+  senderId         String       @db.VarChar(30)
+  type             MessageType  @default(TEXT)
+  body             String?      @db.Text
+  replyToId        String?      @db.VarChar(30)
+  forwardedFromId  String?      @db.VarChar(30)
+  isAnnouncement   Boolean      @default(false)
+  isPinned         Boolean      @default(false)
+  createdAt        DateTime     @default(now())
+  editedAt         DateTime?
+  deletedForEveryoneAt DateTime?
+  conversation     Conversation? @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  group            Group?       @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  sender           User         @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  attachments      Attachment[]
+  reactions        MessageReaction[]
+  receipts         MessageReceipt[]
+
+  @@index([conversationId, createdAt])
+  @@index([groupId, createdAt])
+  @@index([senderId])
+  @@fulltext([body])
+}
+
+model Attachment {
+  id         String  @id @default(cuid()) @db.VarChar(30)
+  messageId  String  @db.VarChar(30)
+  url        String  @db.VarChar(255)
+  mimeType   String  @db.VarChar(100)
+  fileName   String  @db.VarChar(255)
+  sizeBytes  Int
+  width      Int?
+  height     Int?
+  durationMs Int?
+  message    Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([messageId])
+}
+
+model MessageReaction {
+  id        String  @id @default(cuid()) @db.VarChar(30)
+  messageId String  @db.VarChar(30)
+  userId    String  @db.VarChar(30)
+  emoji     String  @db.VarChar(16)
+  message   Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId])
+}
+
+model MessageReceipt {
+  id          String    @id @default(cuid()) @db.VarChar(30)
+  messageId   String    @db.VarChar(30)
+  userId      String    @db.VarChar(30)
+  deliveredAt DateTime?
+  readAt      DateTime?
+  message     Message   @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId])
+  @@index([userId, readAt])
+}
+
+model MessageHidden {
+  id        String   @id @default(cuid()) @db.VarChar(30)
+  messageId String   @db.VarChar(30)
+  userId    String   @db.VarChar(30)
+  createdAt DateTime @default(now())
+
+  @@unique([messageId, userId])
+}
+
+model MessageStar {
+  id        String   @id @default(cuid()) @db.VarChar(30)
+  messageId String   @db.VarChar(30)
+  userId    String   @db.VarChar(30)
+  createdAt DateTime @default(now())
+
+  @@unique([messageId, userId])
+}
+
+model Notification {
+  id        String    @id @default(cuid()) @db.VarChar(30)
+  userId    String    @db.VarChar(30)
+  type      String    @db.VarChar(40)
+  title     String    @db.VarChar(120)
+  body      String?   @db.VarChar(500)
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+}
+
+model VerificationRequest {
+  id           String             @id @default(cuid()) @db.VarChar(30)
+  userId       String             @db.VarChar(30)
+  status       VerificationStatus @default(PENDING)
+  reason       String             @db.VarChar(1000)
+  reviewedById String?            @db.VarChar(30)
+  reviewNote   String?            @db.VarChar(500)
+  createdAt    DateTime           @default(now())
+  reviewedAt   DateTime?
+  requester    User               @relation("VerifRequester", fields: [userId], references: [id], onDelete: Cascade)
+  reviewer     User?              @relation("VerifReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([userId])
+}
+
+model AdminAuditLog {
+  id         String   @id @default(cuid()) @db.VarChar(30)
+  actorId    String   @db.VarChar(30)
+  action     String   @db.VarChar(60)
+  targetType String   @db.VarChar(40)
+  targetId   String   @db.VarChar(64)
+  meta       Json?
+  createdAt  DateTime @default(now())
+  actor      User     @relation("AuditActor", fields: [actorId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt])
+  @@index([targetType, targetId])
+}
